@@ -1,0 +1,28 @@
+services:
+  - type: web
+    name: currency-api
+    runtime: python
+    plan: free
+    buildCommand: pip install -r requirements.txt
+    startCommand: uvicorn app.main:app --host 0.0.0.0 --port $PORT
+    healthCheckPath: /health
+    envVars:
+      - key: PYTHON_VERSION
+        value: 3.14.3
+      - key: ENVIRONMENT
+        value: production
+      - key: RAPIDAPI_PROXY_SECRET
+        sync: false
+      - key: OWNER_API_KEY
+        sync: false
+      - key: REDIS_URL
+        fromService:
+          type: keyvalue
+          name: currency-api-cache
+          property: connectionString
+
+  - type: keyvalue
+    name: currency-api-cache
+    plan: free
+    maxmemoryPolicy: allkeys-lru
+    ipAllowList: []
