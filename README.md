@@ -1,92 +1,173 @@
-# Currency API
+# Currency Exchange API
 
-FastAPI service for currency rates, conversion, and historical data backed by `frankfurter.dev`.
+FastAPI service for exchange rates, currency conversion, and historical currency data powered by `api.frankfurter.dev`.
 
-This version is set up for `RapidAPI-only` access:
+For deployment ownership, operations, and incident recovery, see `HANDOVER.md`.
 
-- Render hosts the API.
-- RapidAPI proxies consumer traffic to Render.
-- The app trusts RapidAPI by validating `X-RapidAPI-Proxy-Secret`.
-- An optional owner-only direct key exists for private testing and operations.
-- No database is required.
+## Current implementation
 
-## Environment Variables
+- Framework: FastAPI
+- Upstream data source: `api.frankfurter.dev`
+- Cache layer: Redis via `redis.asyncio`
+- Redis failure mode: falls back to in-memory cache if Redis is unreachable
+- Database: not used
 
-- `REDIS_URL`: Redis or Render Key Value connection string.
-- `RAPIDAPI_PROXY_SECRET`: The proxy secret shown in the RapidAPI provider dashboard.
-- `OWNER_API_KEY`: Optional private key for direct owner/admin access outside RapidAPI.
-- `ENVIRONMENT`: `development` or `production`.
+## Authentication
 
-Local development defaults live in `.env`.
+Protected endpoints accept one of these headers:
 
-## Redis Cache
+- `X-RapidAPI-Proxy-Secret: <RAPIDAPI_PROXY_SECRET>`
+- `X-Owner-API-Key: <OWNER_API_KEY>`
 
-Caching is handled in [app/redis.py](app/redis.py) through `redis.asyncio`.
+`/health` is public.
 
-If `REDIS_URL` points to Render Key Value, cache data is stored there and shared across app instances.
-If Redis is unavailable, the app falls back to an in-memory cache inside the running process. That fallback is not shared and is lost on restart.
+`X-Owner-API-Key` is for private direct testing and operational access. Public consumers should go through RapidAPI.
 
-Current cache keys:
+## Environment variables
 
-- `currencies:all` for the full currency list, TTL `86400` seconds.
-- `rates:latest:{base}:{symbols}` for latest rates, TTL `3600` seconds.
-- `rates:convert:{from}:{to}` for conversion rates, TTL `3600` seconds.
-- `rates:date:{date}:{base}:{symbols}` for historical rates by date, TTL `86400` seconds.
-- `historical:series:{from}:{to}:{base}:{symbols}` for time-series data, TTL `21600` seconds.
-- `historical:fluctuation:{from}:{to}:{base}` for fluctuation data, TTL `21600` seconds.
+Required:
 
-## Deploy on Render
+- `REDIS_URL`
+- `RAPIDAPI_PROXY_SECRET`
 
-1. Push this repo to GitHub.
-2. In Render, create a Blueprint and point it at this repo.
-3. Render will create one web service and one Key Value instance from `render.yaml`.
-4. When prompted, set `RAPIDAPI_PROXY_SECRET`.
-5. Optionally set `OWNER_API_KEY` for private direct testing and emergency access.
-6. Deploy.
-7. Confirm `https://<your-service>.onrender.com/health` returns `{"status":"ok"}`.
+Optional:
 
-## Connect RapidAPI
+- `OWNER_API_KEY`
+- `ENVIRONMENT` defaults to `development`
 
-1. In RapidAPI Provider Dashboard, create or open your API.
-2. Set the base URL to your Render service URL, for example `https://your-service.onrender.com`.
-3. Add your endpoints using the `/v1/...` paths from this app.
-4. In RapidAPI security settings, copy the API's proxy secret.
-5. Set the same value in Render as `RAPIDAPI_PROXY_SECRET`.
-6. RapidAPI will send `X-RapidAPI-Proxy-Secret` on each proxied request.
-7. End users should only call the RapidAPI endpoints and should never be given `OWNER_API_KEY`.
-8. The app rejects direct requests unless they carry either the valid RapidAPI proxy secret or the private owner key.
+## Local development
 
-## Owner Access
-
-`OWNER_API_KEY` is only for you or your team. It is not part of the consumer product.
-
-Use it for:
-
-- local development without going through RapidAPI
-- direct Render testing during incidents
-- smoke checks if RapidAPI config is broken
-
-Use this header for private direct access:
-
-```text
-X-Owner-API-Key: owner-local-dev-001
-```
-
-## Legacy Note
-
-The old `dev-key-local-001` value came from the previous database-backed auth model.
-That model has been removed. It is no longer needed for production or for RapidAPI consumers.
-`OWNER_API_KEY` is the replacement for private owner/admin access.
-
-## Local Run
+Create and activate a virtual environment, then install dependencies:
 
 ```bash
-uvicorn app.main:app --reload
+pip install -r requirements.txt
 ```
 
-Use one of these headers when testing protected endpoints locally:
+Create a local `.env` file with:
+
+```env
+REDIS_URL=redis://localhost:6379
+RAPIDAPI_PROXY_SECRET=replace-me-for-local-dev
+OWNER_API_KEY=owner-local-dev-001
+ENVIRONMENT=development
+```
+
+Start the API:
+
+```bash
+uvicorn app.main:app --reload --port 8000
+```
+
+Useful local URLs:
+
+- Swagger UI: `http://127.0.0.1:8000/docs`
+- ReDoc: `http://127.0.0.1:8000/redoc`
+- OpenAPI JSON: `http://127.0.0.1:8000/openapi.json`
+- Health check: `http://127.0.0.1:8000/health`
+
+Example auth headers for local testing:
 
 ```text
 X-RapidAPI-Proxy-Secret: replace-me-for-local-dev
 X-Owner-API-Key: owner-local-dev-001
 ```
+
+## API endpoints
+
+Public:
+
+- `GET /health`
+  Returns `{"status": "ok"}`.
+
+Protected:
+
+- `GET /v1/currencies`
+  Returns a currency code to currency name map.
+
+- `GET /v1/rates/latest`
+  Query params:
+  `base` optional, defaults to `USD`
+  `symbols` optional, comma-separated list such as `EUR,GBP,JPY`
+
+- `GET /v1/rates/convert`
+  Query params:
+  `from` required
+  `to` required
+  `amount` required
+
+- `GET /v1/rates/{date}`
+  Path param:
+  `date` required in `YYYY-MM-DD` format
+  Query params:
+  `base` optional, defaults to `USD`
+  `symbols` optional, comma-separated list
+
+- `GET /v1/historical/series`
+  Query params:
+  `from` required in `YYYY-MM-DD` format
+  `to` required in `YYYY-MM-DD` format
+  `base` optional, defaults to `USD`
+  `symbols` optional, comma-separated list
+
+- `GET /v1/historical/fluctuation`
+  Query params:
+  `from` required in `YYYY-MM-DD` format
+  `to` required in `YYYY-MM-DD` format
+  `base` optional, defaults to `USD`
+
+## Response shape
+
+Protected endpoints return a wrapper like this:
+
+```json
+{
+  "success": true,
+  "data": {},
+  "meta": {
+    "source": "frankfurter.dev",
+    "cached_at": null
+  }
+}
+```
+
+## Cache behavior
+
+Redis-backed cache keys currently used by the implementation:
+
+- `currencies:all`
+- `rates:latest:{base}:{symbols}`
+- `rates:convert:{from}:{to}`
+- `rates:date:{date}:{base}:{symbols}`
+- `historical:series:{from}:{to}:{base}:{symbols}`
+- `historical:fluctuation:{from}:{to}:{base}`
+
+If Redis is unavailable, the app logs a warning once and uses an in-memory fallback cache for the running process.
+
+## Render deployment
+
+This repo includes `render.yaml` with:
+
+- Build command: `pip install -r requirements.txt`
+- Start command: `uvicorn app.main:app --host 0.0.0.0 --port $PORT`
+- Health check path: `/health`
+- One Python web service
+- One Render Key Value instance for Redis-compatible cache
+
+Set these environment variables in Render:
+
+- `RAPIDAPI_PROXY_SECRET` required
+- `OWNER_API_KEY` optional
+- `ENVIRONMENT=production`
+- `REDIS_URL` is supplied from the Key Value service by `render.yaml`
+
+## RapidAPI setup
+
+Current implementation supports RapidAPI proxy-secret validation, but this repo does not implement a separate RapidAPI-specific OpenAPI document such as `/openapi.rapidapi.json`.
+
+Recommended setup:
+
+1. Deploy the service on Render.
+2. In RapidAPI, set the base URL to your Render service URL.
+3. Configure RapidAPI to send the proxy secret header.
+4. Set the same proxy secret value in Render as `RAPIDAPI_PROXY_SECRET`.
+5. Publish the implemented `/v1/...` endpoints from this service.
